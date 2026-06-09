@@ -1,117 +1,108 @@
-import pandas as pd
-import matplotlib.pyplot as plt
-import seaborn as sns
 import os
-from sklearn.decomposition import PCA
-from sklearn.model_selection import train_test_split
-from sklearn.ensemble import RandomForestRegressor
-from sklearn.metrics import r2_score, mean_squared_error
+
+import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
+import seaborn as sns
+from sklearn.decomposition import PCA
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.metrics import mean_squared_error, r2_score
+from sklearn.model_selection import train_test_split
 
-# Tự tạo thư mục outputs
-os.makedirs('outputs/plots', exist_ok=True)
-os.makedirs('outputs/tables', exist_ok=True)
+PROCESSED_FILE = "data/processed/quotes_processed.csv"
+RAW_FEATURES_FILE = "data/processed/quotes_raw_features.csv"
+PLOTS_DIR = "outputs/plots"
+TABLES_DIR = "outputs/tables"
 
-# Đọc processed data (Scaled) và Raw Features (Không Scale/Log)
-df_scaled = pd.read_csv('data/processed/quotes_processed.csv')
-X_raw_features = pd.read_csv('data/processed/quotes_raw_features.csv') # Dữ liệu trước khi Scale
 
-# Features và Target
-X_cols = [col for col in df_scaled.columns if col not in ['Quote', 'Length']]
-X_scaled = df_scaled[X_cols].fillna(0)
-y = df_scaled['Length']  # Length gốc làm target
+def evaluate_model(x, y, label):
+    x_train, x_test, y_train, y_test = train_test_split(
+        x, y, test_size=0.2, random_state=42
+    )
+    model = RandomForestRegressor(n_estimators=100, random_state=42)
+    model.fit(x_train, y_train)
+    predictions = model.predict(x_test)
 
-# --- 3.1. Xác định số lượng Components (Scree Plot) ---
-pca_full = PCA(n_components=None)
-pca_full.fit(X_scaled)
-explained_variance_ratio = pca_full.explained_variance_ratio_
+    return {
+        "Model": label,
+        "R2": r2_score(y_test, predictions),
+        "RMSE": np.sqrt(mean_squared_error(y_test, predictions)),
+    }
 
-# Vẽ Scree Plot và Cumulative Explained Variance
-plt.figure(figsize=(10, 5))
 
-# Biểu đồ thanh (Explained Variance Ratio)
-plt.subplot(1, 2, 1)
-plt.bar(range(1, len(explained_variance_ratio) + 1), explained_variance_ratio)
-plt.title('Scree Plot')
-plt.xlabel('Principal Component')
-plt.ylabel('Explained Variance Ratio')
+def main():
+    os.makedirs(PLOTS_DIR, exist_ok=True)
+    os.makedirs(TABLES_DIR, exist_ok=True)
 
-# Biểu đồ đường (Cumulative Explained Variance)
-plt.subplot(1, 2, 2)
-cumulative_variance = np.cumsum(explained_variance_ratio)
-plt.plot(range(1, len(cumulative_variance) + 1), cumulative_variance, marker='o')
-# Tìm k components giữ 90% variance
-k_90 = np.argmax(cumulative_variance >= 0.9) + 1
-plt.axhline(0.9, color='red', linestyle='--', label='90% Variance')
-plt.axvline(k_90, color='green', linestyle='--', label=f'k={k_90} (90%)')
-plt.title('Cumulative Explained Variance')
-plt.xlabel('Number of Components')
-plt.ylabel('Cumulative Explained Variance')
-plt.legend()
-plt.tight_layout()
-plt.savefig('outputs/plots/pca_scree_plot.png', dpi=300)
-plt.show()
-plt.close()
+    df_scaled = pd.read_csv(PROCESSED_FILE)
+    x_raw_features = pd.read_csv(RAW_FEATURES_FILE)
 
-print(f"Số components giữ 90% Variance: k={k_90}")
-# Chọn k_optimal để dùng trong PCA chính (ví dụ 3 hoặc 4 để có sự ổn định hơn 2)
-k_optimal = k_90 if k_90 > 2 else 4 
-if k_optimal > len(X_cols): k_optimal = len(X_cols) # Đảm bảo k không vượt quá số features
+    feature_columns = [col for col in df_scaled.columns if col not in ["Quote", "Length"]]
+    x_scaled = df_scaled[feature_columns].fillna(0)
+    y = df_scaled["Length"]
 
-# --- 3.2. PCA với k_optimal components ---
-pca = PCA(n_components=k_optimal)
-X_pca = pca.fit_transform(X_scaled)
-print(f'PCA: Dùng k={k_optimal} components (Giải thích {cumulative_variance[k_optimal-1]:.2%} Variance)')
+    pca_full = PCA(n_components=None)
+    pca_full.fit(x_scaled)
+    explained_variance_ratio = pca_full.explained_variance_ratio_
+    cumulative_variance = np.cumsum(explained_variance_ratio)
+    k_90 = np.argmax(cumulative_variance >= 0.9) + 1
 
-# Plot scatter (Chỉ dùng 2 components đầu để trực quan hóa)
-plt.figure(figsize=(10, 6))
-pca_2d = PCA(n_components=2).fit_transform(X_scaled) # Chỉ để vẽ
-scatter = plt.scatter(pca_2d[:, 0], pca_2d[:, 1], c=y, cmap='viridis', s=50, alpha=0.7)
-plt.colorbar(scatter, label='Quote Length (Target)')
-plt.xlabel('PC1')
-plt.ylabel('PC2')
-plt.title('PCA 2D: Phân cụm Quote')
-plt.savefig('outputs/plots/pca_scatter_2d.png', dpi=300, bbox_inches='tight')
-plt.close()
+    plt.figure(figsize=(10, 5))
+    plt.subplot(1, 2, 1)
+    plt.bar(range(1, len(explained_variance_ratio) + 1), explained_variance_ratio)
+    plt.title("Scree Plot")
+    plt.xlabel("Principal Component")
+    plt.ylabel("Explained Variance Ratio")
 
-# Loadings table (Dùng k_optimal components)
-pc_names = [f'PC{i+1}' for i in range(k_optimal)]
-loadings = pd.DataFrame(pca.components_.T * np.sqrt(pca.explained_variance_), 
-                        columns=pc_names, 
-                        index=X_cols)
-loadings.to_csv('outputs/tables/loadings_k_optimal.csv')
-print('\nTop 5 Loadings PC1:')
-print(loadings['PC1'].abs().sort_values(ascending=False).head())
+    plt.subplot(1, 2, 2)
+    plt.plot(range(1, len(cumulative_variance) + 1), cumulative_variance, marker="o")
+    plt.axhline(0.9, color="red", linestyle="--", label="90% Variance")
+    plt.axvline(k_90, color="green", linestyle="--", label=f"k={k_90}")
+    plt.title("Cumulative Explained Variance")
+    plt.xlabel("Number of Components")
+    plt.ylabel("Cumulative Explained Variance")
+    plt.legend()
+    plt.tight_layout()
+    plt.savefig(os.path.join(PLOTS_DIR, "pca_scree_plot.png"), dpi=300)
+    plt.close()
 
-# Export loadings to LaTeX
-loadings_latex = loadings.head(10).to_latex(index=True, caption=f'Bảng 3.2: Loadings PCA (Top 10, k={k_optimal})')
-with open('outputs/tables/loadings_latex.txt', 'w', encoding='utf-8') as f:
-    f.write(loadings_latex)
+    k_optimal = min(max(k_90, 2), len(feature_columns))
+    pca = PCA(n_components=k_optimal)
+    x_pca = pca.fit_transform(x_scaled)
 
-# --- 3.3. So sánh Dự đoán Length (Random Forest) ---
+    pca_2d = PCA(n_components=2).fit_transform(x_scaled)
+    plt.figure(figsize=(10, 6))
+    scatter = plt.scatter(pca_2d[:, 0], pca_2d[:, 1], c=y, cmap="viridis", s=50, alpha=0.7)
+    plt.colorbar(scatter, label="Quote Length")
+    plt.xlabel("PC1")
+    plt.ylabel("PC2")
+    plt.title("PCA 2D Visualization")
+    plt.savefig(os.path.join(PLOTS_DIR, "pca_scatter_2d.png"), dpi=300, bbox_inches="tight")
+    plt.close()
 
-def train_and_evaluate_rf(X_data, y_data, name):
-    """Huấn luyện và đánh giá RF Regressor."""
-    X_train, X_test, y_train, y_test = train_test_split(X_data, y_data, test_size=0.2, random_state=42)
-    rf = RandomForestRegressor(n_estimators=100, random_state=42, n_jobs=-1)
-    rf.fit(X_train, y_train)
-    y_pred = rf.predict(X_test)
-    r2 = r2_score(y_test, y_pred)
-    rmse = np.sqrt(mean_squared_error(y_test, y_pred))
-    return {'Model': name, 'R2': r2, 'RMSE': rmse}
+    pc_names = [f"PC{i}" for i in range(1, k_optimal + 1)]
+    loadings = pd.DataFrame(pca.components_.T, columns=pc_names, index=feature_columns)
+    loadings.to_csv(os.path.join(TABLES_DIR, "loadings_k_optimal.csv"))
 
-# 1. Mô hình trên Dữ liệu Gốc (X_raw_features)
-metrics_raw = train_and_evaluate_rf(X_raw_features, y, 'Raw_Features')
+    results = [
+        evaluate_model(x_raw_features.fillna(0), y, "Raw_Features"),
+        evaluate_model(pd.DataFrame(x_pca, columns=pc_names), y, f"PCA_k{k_optimal}"),
+    ]
+    metrics_df = pd.DataFrame(results)
+    metrics_df.to_csv(os.path.join(TABLES_DIR, "metrics_comparison.csv"), index=False)
 
-# 2. Mô hình trên Dữ liệu sau PCA (X_pca)
-metrics_pca = train_and_evaluate_rf(pd.DataFrame(X_pca), y, f'PCA_k{k_optimal}')
+    with open(os.path.join(TABLES_DIR, "loadings_latex.txt"), "w", encoding="utf-8") as f:
+        f.write(loadings.head(10).to_latex())
 
-# Tổng hợp và lưu kết quả
-metrics_df = pd.DataFrame([metrics_raw, metrics_pca])
-metrics_df.to_csv('outputs/tables/metrics_comparison.csv', index=False)
-print('\n--- So sánh Hiệu suất Dự đoán Length (Random Forest) ---')
-print(metrics_df.to_markdown(index=False))
+    print(f"Components needed for 90% variance: {k_90}")
+    print(f"Selected PCA components: {k_optimal}")
+    print(metrics_df.to_markdown(index=False))
 
-# Insights cuối cùng
-print('\nInsights: So sánh R² cho thấy PCA giữ thông tin rất tốt (R² tương đương/hơi giảm nhẹ), nhưng đã giảm chiều từ '
-      f'{len(X_cols)} features xuống còn {k_optimal} features.')
+    if results[1]["R2"] < results[0]["R2"]:
+        print("PCA reduced the feature dimension but also reduced prediction performance in this experiment.")
+    else:
+        print("PCA reduced the feature dimension while maintaining comparable prediction performance.")
+
+
+if __name__ == "__main__":
+    main()
